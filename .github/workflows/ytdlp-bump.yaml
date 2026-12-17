@@ -93,3 +93,13 @@ jobs:
           gh pr create --head "$branch" --base "${{ github.event.repository.default_branch }}" \
             --title "chore(docker): bump yt-dlp to ${VERSION}" \
             --body "Automated weekly bump of the pinned yt-dlp release and its linux checksums (from the release's SHA2-256SUMS, verified against SHA2-256SUMS.sig with the committed yt-dlp release key) in the Dockerfile's downloader target. The downloader image build verifies the checksums."
+
+  # Open or update an issue when this fails; close it when it passes again.
+  report:
+    needs: [bump]
+    if: always()
+    permissions:
+      issues: write
+    uses: ./.github/workflows/scheduled-failure.yaml
+    with:
+      result: ${{ needs.bump.result }}

@@ -47,3 +47,13 @@ jobs:
           for c in $(docker ps -aq); do
             echo "=== $c"; docker logs --tail 200 "$c" 2>&1 || true
           done
+
+  # Open or update an issue when this fails; close it when it passes again.
+  report:
+    needs: [integration]
+    if: always()
+    permissions:
+      issues: write
+    uses: ./.github/workflows/scheduled-failure.yaml
+    with:
+      result: ${{ needs.integration.result }}

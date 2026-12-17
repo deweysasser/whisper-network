@@ -1,0 +1,75 @@
+# Reusable: turn a scheduled workflow's result into one GitHub issue.
+#
+# GitHub only emails a scheduled run's failure to whoever last edited its cron
+# line, so a nightly job can stay red for weeks unnoticed. Callers add a final
+# job that needs their real jobs and passes the overall result:
+#
+#   report:
+#     needs: [integration]
+#     if: always()
+#     permissions:
+#       issues: write
+#     uses: ./.github/workflows/scheduled-failure.yaml
+#     with:
+#       result: ${{ needs.integration.result }}
+#
+# On failure: open an issue labelled scheduled-failure titled after the
+# workflow, or comment on the open one. On success: close it with a comment.
+# Cancelled and skipped runs change nothing.
+name: Report scheduled result
+
+on:
+  workflow_call:
+    inputs:
+      result:
+        description: needs.<job>.result of the job being reported
+        required: true
+        type: string
+
+permissions:
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ inputs.result }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          label=scheduled-failure
+          # Idempotent; fails only when it already exists.
+          gh label create "$label" --color B60205 \
+            --description "A scheduled workflow is failing" >/dev/null 2>&1 || true
+          export TITLE="Scheduled workflow failing: ${WORKFLOW}"
+          # Exact-title match among open issues with the label (one per
+          # workflow, so a few at most); filtered in jq, not by search.
+          issue="$(gh issue list --label "$label" --state open --limit 1000 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE) | .number] | first // empty')"
+          case "$RESULT" in
+            failure)
+              line="Run failed (${EVENT}, ${SHA:0:7}): ${RUN_URL}"
+              if [[ -n "$issue" ]]; then
+                gh issue comment "$issue" --body "$line"
+              else
+                gh issue create --title "$TITLE" --label "$label" --body "$(printf '%s\n\n%s\n' \
+                  "The \`${WORKFLOW}\` workflow failed. This issue collects later failures and closes itself on the next successful run." \
+                  "$line")"
+              fi
+              ;;
+            success)
+              if [[ -n "$issue" ]]; then
+                gh issue close "$issue" --comment "Passing again (${EVENT}, ${SHA:0:7}): ${RUN_URL}"
+              fi
+              ;;
+            *)
+              echo "result=${RESULT}: nothing to report"
+              ;;
+          esac
